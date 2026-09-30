@@ -1,0 +1,17 @@
+[package]
+name = "gst-plugin-aaudio"
+version = "0.1.0"
+edition = "2021"
+authors = ["Mikel Pérez <io@mikelpr.com>"]
+license = "MPL-2.0"
+description = "GStreamer audio sink for Android's AAudio"
+
+[lib]
+name = "gstaaudio"
+
+[dependencies]
+gstreamer = "0.23"
+gstreamer-audio = "0.23"
+gstreamer-base = "0.23"
+libc = "0.2"
+parking_lot = "0.12"
