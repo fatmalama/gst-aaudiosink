@@ -27,7 +27,9 @@
 
 - [ ] Properties: usage, content type, performance mode (low-latency for
       games and calls), sharing mode, device ID, session ID.
-- [ ] `GstStreamVolume` (volume, mute), as `openslessink` has.
+- [ ] The `GstStreamVolume` interface. The `volume` and `mute` properties
+      are there, but gstreamer-rs 0.23 can't implement the interface, so
+      playsink doesn't see them and apps have to set them on the sink.
 - [ ] S24/S32 (API 31) and channel masks for more than stereo (API 32).
 - [ ] Post an element message on disconnect, maybe make reopening optional,
       and don't log every 100 ms while no device opens.

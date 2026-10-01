@@ -64,6 +64,12 @@ app links two copies of the bindings.
 - **Delay** is frames written minus frames presented, the latter from
   `AAudioStream_getTimestamp` extrapolated to now while playing (frames read
   otherwise), plus anything in `pending`.
+- **`volume` and `mute` are applied in `write()`**, the last step before
+  AAudio, ramping from the previous gain across the segment so changes
+  don't click. A `volume` element upstream is heard only after the ring
+  buffer (200 ms) and any queue before the sink (a `queue` after a `tee`
+  holds up to 1 s): ducking for a navigation prompt that way started a
+  second into the prompt. At unity gain the data is written untouched.
 - **libaaudio through `dlopen`**, so the crate links on any API level and
   optional symbols can be missing. `register` registers nothing below API
   27 (AAudio on 8.0 is buggy; Oboe uses OpenSL ES there too) or when the

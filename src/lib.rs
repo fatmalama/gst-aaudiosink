@@ -258,6 +258,7 @@ mod ffi {
 }
 
 mod imp {
+    use gstreamer::prelude::*;
     use gstreamer::subclass::prelude::*;
     use gstreamer::{self as gst, glib};
     use gstreamer_audio::subclass::prelude::*;
@@ -332,9 +333,53 @@ mod imp {
         Interrupted(usize),
     }
 
+    /// The `volume` and `mute` properties, and the gain the last write ended
+    /// at. Applied in `write()`, at the end of the pipeline, so a change is
+    /// heard after AAudio's buffer only; a `volume` element upstream also
+    /// waits for the ring buffer and whatever queues sit before it.
+    struct Gain {
+        volume: f64,
+        mute: bool,
+        applied: f64,
+    }
+
+    impl Default for Gain {
+        fn default() -> Self {
+            Self { volume: 1.0, mute: false, applied: 1.0 }
+        }
+    }
+
+    impl Gain {
+        fn target(&self) -> f64 {
+            if self.mute { 0.0 } else { self.volume }
+        }
+    }
+
+    /// Multiplies `data`'s samples by a gain going linearly from `from` to `to`
+    /// across its frames, so a change of volume ramps over one segment instead
+    /// of stepping (a click).
+    fn apply_gain(data: &mut [u8], p: &Params, from: f64, to: f64) {
+        let frames = (data.len() / p.bpf).max(1);
+        let sample_size = p.bpf / p.channels as usize;
+        for (i, frame) in data.chunks_exact_mut(p.bpf).enumerate() {
+            let g = from + (to - from) * (i + 1) as f64 / frames as f64;
+            for s in frame.chunks_exact_mut(sample_size) {
+                if p.format == ffi::FORMAT_PCM_FLOAT {
+                    let v = f32::from_le_bytes([s[0], s[1], s[2], s[3]]) * g as f32;
+                    s.copy_from_slice(&v.to_le_bytes());
+                } else {
+                    let v = f64::from(i16::from_le_bytes([s[0], s[1]])) * g;
+                    let v = v.round().clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16;
+                    s.copy_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+    }
+
     #[derive(Default)]
     pub struct AAudioSink {
         state: Mutex<State>,
+        gain: Mutex<Gain>,
     }
 
     impl AAudioSink {
@@ -520,7 +565,46 @@ mod imp {
         imp_of(ptr).clear_all();
     }
 
-    impl ObjectImpl for AAudioSink {}
+    impl ObjectImpl for AAudioSink {
+        fn properties() -> &'static [glib::ParamSpec] {
+            static PROPERTIES: LazyLock<Vec<glib::ParamSpec>> = LazyLock::new(|| {
+                vec![
+                    glib::ParamSpecDouble::builder("volume")
+                        .nick("Volume")
+                        .blurb("Linear volume, applied at the end of the pipeline")
+                        .minimum(0.0)
+                        .maximum(10.0)
+                        .default_value(1.0)
+                        .mutable_playing()
+                        .build(),
+                    glib::ParamSpecBoolean::builder("mute")
+                        .nick("Mute")
+                        .blurb("Mute the output")
+                        .default_value(false)
+                        .mutable_playing()
+                        .build(),
+                ]
+            });
+            PROPERTIES.as_ref()
+        }
+
+        fn set_property(&self, _id: usize, value: &glib::Value, pspec: &glib::ParamSpec) {
+            let mut gain = self.gain.lock();
+            match pspec.name() {
+                "volume" => gain.volume = value.get().unwrap_or(1.0),
+                "mute" => gain.mute = value.get().unwrap_or(false),
+                _ => {}
+            }
+        }
+
+        fn property(&self, _id: usize, pspec: &glib::ParamSpec) -> glib::Value {
+            let gain = self.gain.lock();
+            match pspec.name() {
+                "mute" => gain.mute.to_value(),
+                _ => gain.volume.to_value(),
+            }
+        }
+    }
 
     impl GstObjectImpl for AAudioSink {}
 
@@ -595,20 +679,36 @@ mod imp {
         }
 
         fn write(&self, data: &[u8]) -> Result<i32, gst::LoggableError> {
-            let (generation, pending) = {
+            let len = data.len() as i32;
+            let (generation, pending, params) = {
                 let mut state = self.state.lock();
-                (state.generation, std::mem::take(&mut state.pending))
+                (state.generation, std::mem::take(&mut state.pending), state.params)
+            };
+            let (from, to) = {
+                let mut gain = self.gain.lock();
+                let to = gain.target();
+                (std::mem::replace(&mut gain.applied, to), to)
+            };
+            let scaled;
+            let data = match params {
+                Some(p) if from != 1.0 || to != 1.0 => {
+                    let mut buf = data.to_vec();
+                    apply_gain(&mut buf, &p, from, to);
+                    scaled = buf;
+                    &scaled[..]
+                }
+                _ => data,
             };
             if !pending.is_empty() {
                 if let Push::Interrupted(n) = self.push(&pending, generation)? {
                     self.stash(generation, &[&pending[n..], data]);
-                    return Ok(data.len() as i32);
+                    return Ok(len);
                 }
             }
             if let Push::Interrupted(n) = self.push(data, generation)? {
                 self.stash(generation, &[&data[n..]]);
             }
-            Ok(data.len() as i32)
+            Ok(len)
         }
 
         /// Frames written but not yet heard.
