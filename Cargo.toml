@@ -10,8 +10,8 @@ description = "GStreamer audio sink for Android's AAudio"
 name = "gstaaudio"
 
 [dependencies]
-gstreamer = "0.23"
-gstreamer-audio = "0.23"
-gstreamer-base = "0.23"
+gstreamer = "0.25"
+gstreamer-audio = "0.25"
+gstreamer-base = "0.25"
 libc = "0.2"
 parking_lot = "0.12"

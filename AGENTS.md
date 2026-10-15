@@ -49,7 +49,7 @@ build script. That's the environment, not the code. A crate built on its own
 proves only that it compiles; to run it, build an app that uses it (12grav's
 `./gradlew :app:assembleDebug`).
 
-Keep the gstreamer-rs versions the same as the app's (0.23 today), or the
+Keep the gstreamer-rs versions the same as the app's (0.25 today), or the
 app links two copies of the bindings.
 
 ## Design
