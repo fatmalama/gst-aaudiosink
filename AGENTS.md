@@ -10,24 +10,79 @@ Licensed MPL-2.0, so it can go upstream (gst-plugins-rs uses it). 12grav is
 GPLv3: don't copy code from it into this repo. Open work is in `TODO.md`.
 
 ## Commits
-- End AI-assisted commit messages with a single trailer
-  `Assisted-by: <agent-name>:<model-id>` (e.g. `Assisted-by: claude:claude-opus-5-5`).
-- Do not add `Co-Authored-By:` or `Claude-Session:` lines.
 - When the sink changes for an app that has it as a submodule, commit here
   first, then the new submodule commit in the app.
+
+## Delegation
+
+Delegate every repo search and test run to the fast subagents to keep the
+main context small: `search` for mapping the repo, `grep` for call sites,
+`audit` for checking the diff and running the checks. They're in
+`.opencode/agents/`.
+
+## Advisor Escalation
+
+Delegate to the `advisor` subagent (read-only) before substantive multi-file
+architectural edits, after hitting the same error twice, and before declaring
+complex work done.
+
+It does not see the conversation, so every call needs a self-contained brief:
+- Goal
+- Constraints and decisions so far
+- Files inspected/changed (paths)
+- Relevant diff (when reviewing changes; it has no shell)
+- What was tried
+- Exact command/error output
+- Specific question
+
+Don't pass a `model` override: it would replace the model in its frontmatter.
+The advisor only advises: check its advice against the code, make the edits
+yourself, and tell the user if you decide against a recommendation.
+
+## Commit Attribution
+
+End AI-assisted commit messages with an `Assisted-by: <agent-name>:<model-id>`
+trailer per model that worked on the commit: the main model first, with no
+role, then each subagent's or advisor's model with its role in parentheses.
+List only what that commit used:
+
+```
+Assisted-by: opencode:claude-sonnet-5-6
+Assisted-by: opencode:claude-haiku-5-5 (search, grep, audit)
+Assisted-by: opencode:claude-opus-5-6 (advisor)
+```
+
+The agent name is `opencode` (use the real one under another tool). The main
+model is the session's; the default is in `.opencode/opencode.jsonc`.
+Subagents' models are in their `.opencode/agents/*.md` frontmatter. Write the
+full model id, without the provider or `#variant`, never an alias such as
+`sonnet`. Don't add `Co-Authored-By:` or `Claude-Session:` lines.
+
+## TODOs
+
+- Search `TODO.md` before starting on a bug or feature
+  (`grep -ni <words> TODO.md`) and again before committing. A commit that
+  finishes an item ticks it (`- [x]`, adding the box to a plain bullet), the
+  next commit deletes every ticked item, and one that leaves something undone
+  adds an item.
+- A new feature gets a branch of its own, named after it and made from `main`,
+  also when `main` is checked out. Check `git branch --show-current` before
+  its first commit: the checked-out branch may hold other work in progress.
+  Small, isolated fixes can go on the current branch when asked for.
 
 ## Keeping this file current
 
 Update AGENTS.md **in the same commit** as any change that teaches a gotcha,
 a workaround or a "looks like it would work but doesn't", or that changes
-the layout, the build or how to verify. Update `TODO.md` when an item is
-done or a new one comes up.
+the layout, the build or how to verify.
 
 ## Layout
 
 ```
 src/lib.rs    everything: `ffi` (libaaudio through dlopen, `Stream`),
               `imp` (the GstAudioSink subclass), `register()`
+scripts/      check.sh (clippy and build), audit-worktree.sh
+.opencode/    OpenCode's model and subagents
 ```
 
 There are no tests yet.
@@ -35,7 +90,9 @@ There are no tests yet.
 ## Building
 
 Only Android targets make sense (it `dlopen`s libaaudio and reads
-`ro.build.version.sdk`). With the GStreamer Android SDK:
+`ro.build.version.sdk`). `scripts/check.sh` runs clippy and a release build
+for aarch64; it takes the GStreamer Android SDK from `GSTREAMER_ROOT_ANDROID`
+or `gst.root` in an untracked `local.properties`. By hand:
 
 ```sh
 G=/path/to/gstreamer-1.0-android-universal-1.28.7

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "claude-agent/claude-sonnet-5-6",
+  // The claude-agent catalog offers the newest models only as the aliases
+  // sonnet, opus and haiku. These entries make their full ids selectable, so
+  // agents and commit trailers can name them.
+  "providers": {
+    "claude-agent": {
+      "models": {
+        "claude-sonnet-5-6": {
+          "name": "Claude Sonnet 5.6",
+          "capabilities": { "tools": true, "input": ["text", "image", "pdf"], "output": ["text"] },
+          "limit": { "context": 432000, "output": 0 },
+          "variants": [
+            { "id": "low", "settings": { "effort": "low" } },
+            { "id": "medium", "settings": { "effort": "medium" } },
+            { "id": "high", "settings": { "effort": "high" } }
+          ]
+        },
+        "claude-opus-5-6": {
+          "name": "Claude Opus 5.6",
+          "capabilities": { "tools": true, "input": ["text", "image", "pdf"], "output": ["text"] },
+          "limit": { "context": 432000, "output": 0 },
+          "variants": [{ "id": "high", "settings": { "effort": "high" } }]
+        },
+        "claude-haiku-5-5": {
+          "name": "Claude Haiku 5.5",
+          "capabilities": { "tools": true, "input": ["text", "image", "pdf"], "output": ["text"] }
+        }
+      }
+    }
+  }
+}
