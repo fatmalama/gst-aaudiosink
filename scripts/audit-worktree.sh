@@ -30,10 +30,12 @@ else
 fi
 
 if ! git -C "$src" diff --quiet HEAD; then
-  git -C "$src" diff HEAD --binary | git -C "$wt" apply --index
+  # Flags against the user's diff config (noprefix, external tools).
+  git -C "$src" diff --no-ext-diff --no-textconv --no-color \
+    --src-prefix=a/ --dst-prefix=b/ --binary HEAD | git -C "$wt" apply --index
 fi
 git -C "$src" ls-files --others --exclude-standard -z \
-  | (cd "$src" && xargs -0 -r cp --parents -t "$wt")
+  | (cd "$src" && xargs -0 -r cp --parents -t "$wt" --)
 # Ignored files the build needs.
 for f in Cargo.lock local.properties; do
   if [ -f "$src/$f" ]; then cp "$src/$f" "$wt/"; fi

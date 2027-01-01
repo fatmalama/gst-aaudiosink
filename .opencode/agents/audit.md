@@ -1,5 +1,5 @@
 ---
-description: Checks the pending diff for bugs, broken call sites and missing tests, and runs clippy and the Android build in a separate worktree. Reports findings by severity and command output verbatim. Never commits or pushes.
+description: Checks the pending diff for bugs, broken call sites and missing tests, and runs the tests, clippy and the Android build in a separate worktree. Reports findings by severity and command output verbatim. Never commits or pushes.
 mode: subagent
 model: claude-agent/claude-haiku-5-5
 steps: 40
@@ -43,6 +43,9 @@ reproduce its steps by hand. Never write, stash, check out or reset anything
 yourself. Run every later command with `WT` as the shell tool's `workdir`,
 and read files there.
 
+Run one command per shell call: a chain with any command you aren't allowed
+(`echo`, `cat`) is refused whole. Read files with the read tool.
+
 ## 2. Review the diff
 
 Read `git diff --cached`, `git status --short` (new untracked files) and the
@@ -66,9 +69,10 @@ code around each hunk. Look for:
 scripts/check.sh
 ```
 
-It runs `cargo clippy` and `cargo build --release` for
-`aarch64-linux-android`. There are no tests yet, so passing proves only that
-it compiles: say so. Clippy already warns twice about an unnecessary `i64`
+It runs `cargo test --lib` on this machine, then `cargo clippy` and `cargo
+build --release` for `aarch64-linux-android`. The tests use a fake AAudio
+(`src/ffi/fake.rs`), so they prove nothing about the real one: say which
+changes they don't cover. Clippy already warns twice about an unnecessary `i64`
 cast at HEAD (`now.tv_sec`, `now.tv_nsec`); report only new warnings as
 findings. Don't require `cargo fmt`: HEAD isn't rustfmt-clean.
 

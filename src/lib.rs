@@ -74,6 +74,7 @@ mod ffi {
         convert_result_to_text: unsafe extern "C" fn(i32) -> *const c_char,
     }
 
+    #[cfg(all(target_os = "android", not(test)))]
     fn api_level() -> i32 {
         let mut value = [0 as c_char; libc::PROP_VALUE_MAX as usize];
         // SAFETY: the buffer is PROP_VALUE_MAX long, as the call requires.
@@ -89,8 +90,21 @@ mod ffi {
             .unwrap_or(0)
     }
 
+    /// No AAudio off Android; this only lets the crate build for the tests.
+    #[cfg(all(not(target_os = "android"), not(test)))]
+    fn api_level() -> i32 {
+        0
+    }
+
+    /// The tests run against a fake in place of libaaudio.
+    #[cfg(test)]
+    pub mod fake;
+
     fn api() -> Option<&'static Api> {
         static API: OnceLock<Option<Api>> = OnceLock::new();
+        #[cfg(test)]
+        return API.get_or_init(|| Some(fake::api())).as_ref();
+        #[cfg(not(test))]
         API.get_or_init(|| {
             if api_level() < 27 {
                 return None;
@@ -258,6 +272,9 @@ mod ffi {
 }
 
 mod imp {
+    #[cfg(test)]
+    mod tests;
+
     use gstreamer::prelude::*;
     use gstreamer::subclass::prelude::*;
     use gstreamer::{self as gst, glib};

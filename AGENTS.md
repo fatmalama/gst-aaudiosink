@@ -13,6 +13,11 @@ GPLv3: don't copy code from it into this repo. Open work is in `TODO.md`.
 - When the sink changes for an app that has it as a submodule, commit here
   first, then the new submodule commit in the app.
 
+## Editing files
+
+Always create and change files with the built-in edit and write tools, never
+through the shell (heredocs, `sed -i`, Python or other scripts).
+
 ## Delegation
 
 Delegate every repo search and test run to the fast subagents to keep the
@@ -79,19 +84,34 @@ the layout, the build or how to verify.
 ## Layout
 
 ```
-src/lib.rs    everything: `ffi` (libaaudio through dlopen, `Stream`),
-              `imp` (the GstAudioSink subclass), `register()`
-scripts/      check.sh (clippy and build), audit-worktree.sh
-.opencode/    OpenCode's model and subagents
+src/lib.rs        the sink: `ffi` (libaaudio through dlopen, `Stream`),
+                  `imp` (the GstAudioSink subclass), `register()`
+src/ffi/fake.rs   the tests' stand-in for libaaudio
+src/imp/tests.rs  the tests
+scripts/          check.sh (tests, clippy, build), audit-worktree.sh
+.opencode/        OpenCode's model and subagents
 ```
 
-There are no tests yet.
+## Testing
+
+`cargo test --lib` runs on the development machine, with GStreamer's
+development files and base plugins (`audiotestsrc`). Test builds swap
+libaaudio for `ffi::fake`, which records calls and lets a test script partial
+writes, errors and something to run in the middle of a write (a pause, a
+flush). Most tests call the vfuncs directly; `pipeline` goes through
+GStreamer, which is what covers the hand-set `pause`, `resume` and
+`clear_all` (not `stop`: the base class's fallback, `reset`, does the same).
+
+The fake models no stream states or timing, so a passing run says nothing
+about real AAudio: see "Verifying on a device". The tests share one fake, so
+each holds `fake::setup()`'s guard, declared first so it drops after the sink.
 
 ## Building
 
-Only Android targets make sense (it `dlopen`s libaaudio and reads
-`ro.build.version.sdk`). `scripts/check.sh` runs clippy and a release build
-for aarch64; it takes the GStreamer Android SDK from `GSTREAMER_ROOT_ANDROID`
+Only Android targets are of use (it `dlopen`s libaaudio and reads
+`ro.build.version.sdk`); off Android it builds for the tests only.
+`scripts/check.sh` runs the tests, then clippy and a release build for
+aarch64; it takes the GStreamer Android SDK from `GSTREAMER_ROOT_ANDROID`
 or `gst.root` in an untracked `local.properties`. By hand:
 
 ```sh

@@ -9,6 +9,18 @@
 - API 27 and 28 devices (only tested on API 37).
 - S16 output and mono (the app's pipeline always negotiated F32 stereo).
 
+## Bugs
+
+Found by reading the code; none seen on a device.
+
+- [ ] `push` ignores what `start()` returns after reopening a stream, so the
+      sink can think it's playing one that never started.
+- [ ] If the first `start()` returns disconnected and reopening keeps failing,
+      `run` stays `Stopped`: `pause()` does nothing and `write()` never
+      returns, which should hang PAUSED→READY.
+- [ ] `write()` takes `pending` before playing it, so `delay()` misses those
+      frames meanwhile.
+
 ## Towards upstream
 
 - [ ] gstreamer-rs: expose `pause`, `resume`, `stop` and `clear_all` on
@@ -40,5 +52,7 @@
 
 ## Housekeeping
 
-- [ ] Tests (at least caps and state changes; needs a device or emulator).
+- [x] Tests (at least caps and state changes; needs a device or emulator).
+- [ ] Tests on a device or emulator against real AAudio; the host tests use a
+      fake.
 - [ ] CI building for `aarch64-linux-android` and `x86_64-linux-android`.
