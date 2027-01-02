@@ -326,6 +326,9 @@ mod imp {
         /// first on resume. The base class would otherwise drop the rest of
         /// the segment, cutting up to a segment of audio at every pause.
         pending: Vec<u8>,
+        /// How many bytes a write took out of `pending` and AAudio doesn't
+        /// have yet, so `delay` still counts them.
+        replaying: usize,
         /// Bumped by `stop` and `clear_all`, so a write that was under way
         /// when the device was flushed doesn't stash its stale data.
         generation: u64,
@@ -339,6 +342,7 @@ mod imp {
                 run: Run::Stopped,
                 needs_reopen: false,
                 pending: Vec::new(),
+                replaying: 0,
                 generation: 0,
             }
         }
@@ -419,7 +423,8 @@ mod imp {
         }
 
         /// Writes all of `data` unless a pause, stop or flush comes first.
-        fn push(&self, data: &[u8], generation: u64) -> Result<Push, gst::LoggableError> {
+        /// `replay` says it came out of `pending`.
+        fn push(&self, data: &[u8], generation: u64, replay: bool) -> Result<Push, gst::LoggableError> {
             let mut offset = 0;
             while offset < data.len() {
                 let (stream, bpf) = {
@@ -427,6 +432,10 @@ mod imp {
                     if state.generation != generation || state.run == Run::Paused {
                         return Ok(Push::Interrupted(offset));
                     }
+                    // Playing from here on, before the stream has started, so
+                    // that a pause can end a write that finds no device.
+                    let mut start = state.run == Run::Stopped;
+                    state.run = Run::Playing;
                     if state.needs_reopen || state.stream.is_none() {
                         gst::info!(CAT, imp = self, "Reopening the stream");
                         // Keep trying rather than fail the write: the base
@@ -439,20 +448,19 @@ mod imp {
                             std::thread::sleep(std::time::Duration::from_millis(100));
                             continue;
                         }
-                        if state.run == Run::Playing {
-                            state.stream.as_ref().unwrap().start();
-                        }
+                        start = true;
                     }
-                    if state.run == Run::Stopped {
+                    if start {
                         let r = state.stream.as_ref().unwrap().start();
-                        if r == ffi::ERROR_DISCONNECTED {
+                        if r != ffi::OK {
+                            gst::warning!(CAT, imp = self, "requestStart: {}", ffi::result_text(r));
+                            // Replace the stream rather than write to one that
+                            // never started.
                             state.needs_reopen = true;
+                            drop(state);
+                            std::thread::sleep(std::time::Duration::from_millis(100));
                             continue;
                         }
-                        if r != ffi::OK {
-                            return Err(gst::loggable_error!(CAT, "requestStart: {}", ffi::result_text(r)));
-                        }
-                        state.run = Run::Playing;
                     }
                     (Arc::clone(state.stream.as_ref().unwrap()), state.params.unwrap().bpf)
                 };
@@ -460,6 +468,12 @@ mod imp {
                 let r = stream.write(rest, (rest.len() / bpf) as i32, WRITE_TIMEOUT_NS);
                 if r >= 0 {
                     offset += r as usize * bpf;
+                    if replay {
+                        let mut state = self.state.lock();
+                        if state.generation == generation {
+                            state.replaying = data.len() - offset;
+                        }
+                    }
                 } else if r == ffi::ERROR_DISCONNECTED {
                     gst::info!(CAT, imp = self, "Stream disconnected");
                     self.state.lock().needs_reopen = true;
@@ -477,6 +491,8 @@ mod imp {
         /// the device meanwhile.
         fn stash(&self, generation: u64, parts: &[&[u8]]) {
             let mut state = self.state.lock();
+            // What's left of a replay is in `parts`.
+            state.replaying = 0;
             if state.generation == generation && state.run == Run::Paused {
                 for part in parts {
                     state.pending.extend_from_slice(part);
@@ -519,6 +535,7 @@ mod imp {
             state.run = Run::Stopped;
             state.generation += 1;
             state.pending.clear();
+            state.replaying = 0;
             if let Some(ref stream) = state.stream {
                 stream.stop();
             }
@@ -530,6 +547,7 @@ mod imp {
             let mut state = self.state.lock();
             state.generation += 1;
             state.pending.clear();
+            state.replaying = 0;
             if let Some(ref stream) = state.stream {
                 let r = stream.flush();
                 if r != ffi::OK {
@@ -699,7 +717,9 @@ mod imp {
             let len = data.len() as i32;
             let (generation, pending, params) = {
                 let mut state = self.state.lock();
-                (state.generation, std::mem::take(&mut state.pending), state.params)
+                let pending = std::mem::take(&mut state.pending);
+                state.replaying = pending.len();
+                (state.generation, pending, state.params)
             };
             let (from, to) = {
                 let mut gain = self.gain.lock();
@@ -717,12 +737,12 @@ mod imp {
                 _ => data,
             };
             if !pending.is_empty() {
-                if let Push::Interrupted(n) = self.push(&pending, generation)? {
+                if let Push::Interrupted(n) = self.push(&pending, generation, true)? {
                     self.stash(generation, &[&pending[n..], data]);
                     return Ok(len);
                 }
             }
-            if let Push::Interrupted(n) = self.push(data, generation)? {
+            if let Push::Interrupted(n) = self.push(data, generation, false)? {
                 self.stash(generation, &[&data[n..]]);
             }
             Ok(len)
@@ -745,7 +765,7 @@ mod imp {
                 }
                 _ => stream.frames_read(),
             };
-            let pending = (state.pending.len() / params.bpf) as i64;
+            let pending = ((state.pending.len() + state.replaying) / params.bpf) as i64;
             ((written - presented).max(0) + pending).min(u32::MAX as i64) as u32
         }
 

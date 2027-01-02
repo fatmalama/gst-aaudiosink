@@ -176,6 +176,11 @@ the rest of a segment on a short write. So the unwritten rest goes to
 first. Flushes (`clear_all`) and `stop` bump `generation`, so a write that
 was under way then doesn't stash stale audio afterwards.
 
+**The sink is `Playing` before its stream has started.** PAUSED→READY only
+calls `pause`, which acts on a playing sink, so a first write that retries a
+stream that won't open or start must already count as playing, or it never
+returns. A failed `requestStart` replaces the stream, whatever the error.
+
 **A failing write races through the track.** The base class skips the
 segment and asks for the next one at once, so returning errors makes the
 clock run away. A disconnected stream (`AAUDIO_ERROR_DISCONNECTED`: the

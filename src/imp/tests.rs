@@ -211,6 +211,74 @@ fn a_failed_resume_reopens() {
 }
 
 #[test]
+fn a_reopened_stream_that_fails_to_start_is_replaced() {
+    let _world = fake::setup();
+    let sink = float_sink();
+    write(&sink, &segment(0));
+    world()
+        .script
+        .push_back((Reply::Fail(ffi::ERROR_DISCONNECTED), None));
+    world().fail_start = Some(ffi::ERROR_INVALID_STATE);
+
+    write(&sink, &segment(1));
+    assert_eq!(world().played, [segment(0), segment(1)].concat());
+    let w = world();
+    assert_eq!((w.opened, w.closed, w.starts), (3, 2, 3));
+}
+
+#[test]
+fn a_first_start_that_fails_is_retried() {
+    let _world = fake::setup();
+    let sink = float_sink();
+    world().fail_start = Some(ffi::ERROR_INVALID_STATE);
+
+    write(&sink, &segment(0));
+    assert_eq!(world().played, segment(0));
+    let w = world();
+    assert_eq!((w.opened, w.starts), (2, 2));
+}
+
+/// PAUSED→READY only pauses, then waits for the write to return.
+#[test]
+fn a_pause_ends_the_first_write_while_no_device_opens() {
+    let _world = fake::setup();
+    let sink = float_sink();
+    world().fail_start = Some(ffi::ERROR_DISCONNECTED);
+    world().fail_opens = usize::MAX;
+
+    let writer = {
+        let sink = sink.clone();
+        std::thread::spawn(move || write(&sink, &segment(0)))
+    };
+    wait_for("a retry", || world().fail_opens < usize::MAX - 1);
+    sink.imp().pause();
+    wait_for("the write to return", || writer.is_finished());
+    writer.join().unwrap();
+    assert_eq!(pending(&sink), FRAMES * BPF);
+}
+
+#[test]
+fn delay_counts_what_a_pause_kept_while_it_is_replayed() {
+    let _world = fake::setup();
+    let sink = float_sink();
+    interrupt(&sink, 100, |s| s.pause());
+    write(&sink, &segment(0));
+    sink.imp().resume();
+
+    // The replay takes 100 more frames, then its next write looks at the delay.
+    world().script.push_back((Reply::Accept(100), None));
+    let seen = std::sync::Arc::new(Mutex::new(0));
+    let (during, sink_then) = (seen.clone(), sink.clone());
+    world().script.push_back((
+        Reply::Fail(ffi::ERROR_INVALID_STATE),
+        Some(Box::new(move || *during.lock() = sink_then.imp().delay() as usize)),
+    ));
+    write(&sink, &[]);
+    assert_eq!(*seen.lock(), FRAMES);
+    assert_eq!(sink.imp().delay() as usize, FRAMES);
+}
+
+#[test]
 fn delay_counts_what_is_unplayed_and_pending() {
     let _world = fake::setup();
     let sink = float_sink();
